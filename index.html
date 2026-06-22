@@ -276,73 +276,52 @@ function renderList(){
 function renderMarkers(){
   marksG.innerHTML='';
   REGIONS.forEach(r=>{
-    const [mx,my]=project(r.lng,r.lat);
-    const filtered=matchesFilter(r);
+    const [bx,by]=project(r.lng,r.lat);
     const isActive=r.id===activeRegionId;
-    const g=document.createElementNS('http://www.w3.org/2000/svg','g');
-    g.dataset.id=r.id;
-    g.style.cursor='pointer';
+    // Only render providers that pass the current filter
+    const visibleP=r.p.filter(p=>{
+      if(filterProvider!=='all'&&p!==filterProvider)return false;
+      if(filterType==='serverless'&&!r.sl)return false;
+      if(filterType==='hosted'&&r.sl)return false;
+      if(searchQ){
+        const q=searchQ.toLowerCase();
+        if(!r.city.toLowerCase().includes(q)&&!r.id.toLowerCase().includes(q)&&
+           !r.name.toLowerCase().includes(q)&&!PROVIDERS[p].short.toLowerCase().includes(q))return false;
+      }
+      return true;
+    });
+    if(!visibleP.length)return; // hide completely if no providers match
 
-    if(isActive){
-      // Pulse ring
-      const pulse=document.createElementNS('http://www.w3.org/2000/svg','circle');
-      pulse.setAttribute('cx',mx);
-      pulse.setAttribute('cy',my);
-      pulse.setAttribute('r','7');
-      pulse.setAttribute('fill','none');
-      pulse.setAttribute('stroke',PROVIDERS[r.p[0]].color);
-      pulse.setAttribute('stroke-width','2');
-      pulse.setAttribute('opacity','0.7');
-      pulse.classList.add('pulse-ring');
-      marksG.appendChild(pulse);
-    }
-
-    const circle=document.createElementNS('http://www.w3.org/2000/svg','circle');
-    circle.setAttribute('cx',mx);
-    circle.setAttribute('cy',my);
-    if(isActive){
-      circle.setAttribute('r','7');
-    } else if(!filtered){
-      circle.setAttribute('r','3');
-    } else {
-      circle.setAttribute('r','4');
-    }
-    circle.setAttribute('fill',PROVIDERS[r.p[0]].color);
-    circle.setAttribute('stroke','white');
-    circle.setAttribute('stroke-width','1');
-    if(!filtered) circle.setAttribute('opacity','0.2');
-    if(isActive){
-      // Brighter: use a lighter version / white stroke thicker
-      circle.setAttribute('stroke-width','1.5');
-      circle.setAttribute('filter','brightness(1.2)');
-    }
-
-    g.appendChild(circle);
-
-    // Multi-provider white ring indicator
-    if(r.p.length>1 && filtered){
-      const ring=document.createElementNS('http://www.w3.org/2000/svg','circle');
-      const baseR=isActive?7:4;
-      ring.setAttribute('cx',mx);
-      ring.setAttribute('cy',my);
-      ring.setAttribute('r',String(baseR));
-      ring.setAttribute('fill','none');
-      ring.setAttribute('stroke','white');
-      ring.setAttribute('stroke-width','1.5');
-      ring.setAttribute('opacity','0.5');
-      g.appendChild(ring);
-    }
-
-    g.addEventListener('mouseenter',e=>showTooltip(r,e));
-    g.addEventListener('mouseleave',()=>hideTooltip());
-    g.addEventListener('click',e=>{e.stopPropagation();selectRegion(r.id);});
-    marksG.appendChild(g);
+    const step=6, offset=(visibleP.length-1)*step/2;
+    visibleP.forEach((p,i)=>{
+      const cx=bx-offset+i*step, cy=by;
+      const color=PROVIDERS[p].color;
+      const g=document.createElementNS('http://www.w3.org/2000/svg','g');
+      g.dataset.id=r.id;g.dataset.p=p;g.style.cursor='pointer';
+      if(isActive){
+        const pulse=document.createElementNS('http://www.w3.org/2000/svg','circle');
+        pulse.setAttribute('cx',cx);pulse.setAttribute('cy',cy);pulse.setAttribute('r','8');
+        pulse.setAttribute('fill','none');pulse.setAttribute('stroke',color);
+        pulse.setAttribute('stroke-width','1.5');pulse.setAttribute('opacity','0.5');
+        pulse.classList.add('pulse-ring');g.appendChild(pulse);
+      }
+      const circle=document.createElementNS('http://www.w3.org/2000/svg','circle');
+      circle.setAttribute('cx',cx);circle.setAttribute('cy',cy);
+      circle.setAttribute('r',isActive?'6':'4');
+      circle.setAttribute('fill',color);
+      circle.setAttribute('stroke','white');circle.setAttribute('stroke-width',isActive?'1.5':'0.8');
+      g.appendChild(circle);
+      g.addEventListener('mouseenter',e=>showTooltip(r,p,e));
+      g.addEventListener('mouseleave',()=>hideTooltip());
+      g.addEventListener('click',e=>{e.stopPropagation();selectRegion(r.id);});
+      marksG.appendChild(g);
+    });
   });
 }
 
 /* ── Tooltip ── */
-function showTooltip(r,e){
-  const chips=r.p.map(p=>'<span class="tip-pchip"><span class="tip-pdot" style="background:'+PROVIDERS[p].color+'"></span>'+PROVIDERS[p].short+'</span>').join(' ');
+function showTooltip(r,p,e){
+  const chips=(p?[p]:r.p).map(p=>'<span class="tip-pchip"><span class="tip-pdot" style="background:'+PROVIDERS[p].color+'"></span>'+PROVIDERS[p].short+'</span>').join(' ');
   tipEl.innerHTML=
     '<div class="tip-head">'+
       '<div class="tip-city">'+r.city+(r.sl?'<span class="tip-sl-badge">Serverless</span>':'')+
@@ -377,7 +356,7 @@ function selectRegion(id){
     const r=REGIONS.find(x=>x.id===id);
     if(r){
       const [mx,my]=project(r.lng,r.lat);
-      moveTo(VW/2-mx*2.5,VH/2-my*2.5,2.5,true);
+      const tsc=Math.max(curSc,3.5);moveTo(VW/2-mx*tsc,VH/2-my*tsc,tsc,true);
       // Scroll row into view
       const row=listEl.querySelector('[data-id="'+id+'"]');
       if(row) row.scrollIntoView({behavior:'smooth',block:'nearest'});
