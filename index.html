@@ -275,10 +275,14 @@ function renderList(){
 /* ── Render map pins ── */
 function renderMarkers(){
   marksG.innerHTML='';
+  // pins shrink and spread more as zoom increases
+  // spread is in SVG world coords, so divide by curSc to keep it stable on screen
+  const pinScale = Math.max(0.35, 1 / Math.sqrt(curSc));
+  const spread   = (4 + curSc * 2.8) / curSc;  // world-space spread stays proportional
+
   REGIONS.forEach(r=>{
     const [bx,by]=project(r.lng,r.lat);
     const isActive=r.id===activeRegionId;
-    // Only render providers that pass the current filter
     const visibleP=r.p.filter(p=>{
       if(filterProvider!=='all'&&p!==filterProvider)return false;
       if(filterType==='serverless'&&!r.sl)return false;
@@ -290,27 +294,62 @@ function renderMarkers(){
       }
       return true;
     });
-    if(!visibleP.length)return; // hide completely if no providers match
+    if(!visibleP.length)return;
 
-    const step=6, offset=(visibleP.length-1)*step/2;
+    const offset=(visibleP.length-1)*spread/2;
     visibleP.forEach((p,i)=>{
-      const cx=bx-offset+i*step, cy=by;
+      const cx=bx-offset+i*spread, cy=by;
       const color=PROVIDERS[p].color;
-      const g=document.createElementNS('http://www.w3.org/2000/svg','g');
-      g.dataset.id=r.id;g.dataset.p=p;g.style.cursor='pointer';
+      const ns='http://www.w3.org/2000/svg';
+
+      // outer g: translate to exact map position (no scale here)
+      const g=document.createElementNS(ns,'g');
+      g.setAttribute('transform','translate('+cx.toFixed(2)+','+cy.toFixed(2)+')');
+      g.dataset.id=r.id; g.dataset.p=p; g.style.cursor='pointer';
+
+      // inner g: scale the visual pin around its tip (0,0)
+      const inner=document.createElementNS(ns,'g');
+      inner.setAttribute('transform','scale('+pinScale.toFixed(3)+')');
+
+      // active ring
       if(isActive){
-        const pulse=document.createElementNS('http://www.w3.org/2000/svg','circle');
-        pulse.setAttribute('cx',cx);pulse.setAttribute('cy',cy);pulse.setAttribute('r','8');
-        pulse.setAttribute('fill','none');pulse.setAttribute('stroke',color);
-        pulse.setAttribute('stroke-width','1.5');pulse.setAttribute('opacity','0.5');
-        pulse.classList.add('pulse-ring');g.appendChild(pulse);
+        const ring=document.createElementNS(ns,'circle');
+        ring.setAttribute('cx','0'); ring.setAttribute('cy','-5.5'); ring.setAttribute('r','7');
+        ring.setAttribute('fill','none'); ring.setAttribute('stroke',color);
+        ring.setAttribute('stroke-width','1.5'); ring.setAttribute('opacity','0.5');
+        ring.classList.add('pulse-ring');
+        inner.appendChild(ring);
       }
-      const circle=document.createElementNS('http://www.w3.org/2000/svg','circle');
-      circle.setAttribute('cx',cx);circle.setAttribute('cy',cy);
-      circle.setAttribute('r',isActive?'6':'4');
-      circle.setAttribute('fill',color);
-      circle.setAttribute('stroke','white');circle.setAttribute('stroke-width',isActive?'1.5':'0.8');
-      g.appendChild(circle);
+
+      // teardrop shape
+      const shape=document.createElementNS(ns,'path');
+      shape.setAttribute('d','M0,0 L-2.8,-2.0 A3.5,3.5 0 1,1 2.8,-2.0Z');
+      shape.setAttribute('fill',color);
+      shape.setAttribute('stroke','white');
+      shape.setAttribute('stroke-width', isActive ? '1.2' : '0.7');
+      shape.setAttribute('stroke-linejoin','round');
+      shape.setAttribute('filter','drop-shadow(0 1px 2px rgba(0,0,0,0.25))');
+      inner.appendChild(shape);
+
+      // λ for serverless
+      if(r.sl){
+        const lm=document.createElementNS(ns,'text');
+        lm.setAttribute('x','0'); lm.setAttribute('y','-5.6');
+        lm.setAttribute('text-anchor','middle'); lm.setAttribute('dominant-baseline','middle');
+        lm.setAttribute('fill','rgba(255,255,255,0.85)'); lm.setAttribute('font-size','3');
+        lm.setAttribute('font-family','system-ui,sans-serif'); lm.setAttribute('font-weight','700');
+        lm.setAttribute('pointer-events','none');
+        lm.textContent='λ';
+        inner.appendChild(lm);
+      }
+
+      // invisible hit area
+      const hit=document.createElementNS(ns,'circle');
+      hit.setAttribute('cx','0'); hit.setAttribute('cy','-3'); hit.setAttribute('r','6');
+      hit.setAttribute('fill','rgba(0,0,0,0.001)'); hit.setAttribute('pointer-events','all');
+      inner.appendChild(hit);
+
+      g.appendChild(inner);
       g.addEventListener('mouseenter',e=>showTooltip(r,p,e));
       g.addEventListener('mouseleave',()=>hideTooltip());
       g.addEventListener('click',e=>{e.stopPropagation();selectRegion(r.id);});
@@ -400,10 +439,12 @@ document.querySelectorAll('[data-tfilter]').forEach(btn=>{
 document.getElementById('btn-plus').addEventListener('click',()=>{
   const ns=Math.min(curSc*1.4,8);
   moveTo(VW/2-(VW/2-curTx)*(ns/curSc),VH/2-(VH/2-curTy)*(ns/curSc),ns,true);
+  setTimeout(renderMarkers,200);
 });
 document.getElementById('btn-minus').addEventListener('click',()=>{
   const ns=Math.max(curSc/1.4,0.8);
   moveTo(VW/2-(VW/2-curTx)*(ns/curSc),VH/2-(VH/2-curTy)*(ns/curSc),ns,true);
+  setTimeout(renderMarkers,200);
 });
 document.getElementById('btn-reset').addEventListener('click',()=>{
   moveTo(0,0,1,true);
@@ -433,6 +474,7 @@ svg.addEventListener('wheel',e=>{
   const wx=(mx-curTx)/curSc,wy=(my-curTy)/curSc;
   const ns=Math.max(0.8,Math.min(8,curSc*(e.deltaY<0?1.15:1/1.15)));
   moveTo(mx-wx*ns,my-wy*ns,ns,false);
+  renderMarkers();
 },{passive:false});
 
 /* ── Click on map background deselects ── */
